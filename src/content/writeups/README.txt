@@ -1,34 +1,34 @@
-Flujo para subir writeups desde Obsidian
-=======================================
+Writeups de HTB por dificultad
+=============================
 
-Guarda cada writeup como Markdown dentro de una carpeta por plataforma:
+Guarda los Markdown en:
+  src/content/writeups/htb/easy/mi-maquina.md
+  src/content/writeups/htb/medium/mi-maquina.md
+  src/content/writeups/htb/hard/mi-maquina.md
+  src/content/writeups/htb/insane/mi-maquina.md
 
-  src/content/writeups/htb/mi-maquina.md
-  src/content/writeups/tryhackme/mi-room.md
+Las carpetas aparecen en el lateral de /writeups. Selecciona un documento
+para leerlo en esa misma pagina. El buscador consulta todos los writeups,
+filtra el arbol y resalta las coincidencias del contenido.
 
-Puedes crear las plataformas que quieras. El nombre de la carpeta se usa como
-plataforma si no indicas `platform` en el frontmatter.
+Puedes usar otras plataformas: src/content/writeups/tryhackme/easy/mi-room.md
 
 Frontmatter recomendado:
-
 ---
-title: Pivoting Skill Assessment
+title: Mi maquina
 platform: HTB
-categories:
-  - Pivoting
-  - AD
+summary: Enumeracion, acceso inicial y escalada de privilegios.
 tags:
-  - Windows
   - Linux
-difficulty: Medium
-summary: Writeup sobre pivoting, credenciales y movimiento lateral.
-date: 2026-07-05
+  - Nmap
+date: 2026-10-27
+draft: false
 ---
 
-Para imagenes exportadas desde Obsidian tipo ![[Pasted image.png]], copia los adjuntos a:
-
-  public/writeups/attachments/
-
-La pagina de detalle los convierte automaticamente. Tambien puedes usar Markdown normal:
-
-  ![](/writeups/attachments/Pasted%20image.png)
+La dificultad se muestra a partir de la carpeta. draft: true oculta el documento.
+Las imagenes de Obsidian ![[Pasted image.png]] se copian a:
+  public/writeups/screenshots/
+Tambien se admiten los adjuntos existentes de public/writeups/attachments/.
+Para Markdown normal:
+  ![Escaneo](/writeups/screenshots/nmap.png)
+Evita imagenes distintas con el mismo nombre.

@@ -2,79 +2,246 @@
 import "../../styles/global.css";
 import LanguageToggle from "../../components/LanguageToggle.astro";
 import ToolMarquee from "../../components/ToolMarquee.astro";
-import { getCollection } from "astro:content";
+import { getCollection, render } from "astro:content";
+import { existsSync } from "node:fs";
+import type { AstroComponentFactory } from "astro/runtime/server/index.js";
 
-const platformLabels = {
+const certificationLabels = {
   htb: "HTB",
   tryhackme: "TryHackMe",
 };
 
-const slugify = (value: string) =>
+const acronyms = new Set([
+  "ad",
+  "api",
+  "cpts",
+  "dns",
+  "ffuf",
+  "ftp",
+  "http",
+  "https",
+  "ip",
+  "kdc",
+  "ldap",
+  "msf",
+  "rdp",
+  "rpc",
+  "smb",
+  "smtp",
+  "sql",
+  "sqli",
+  "ssh",
+  "tcp",
+  "udp",
+  "vpn",
+  "web",
+  "xss",
+]);
+
+const pathFromEntry = (entry: { id: string; filePath?: string }) => {
+  const normalizedPath = entry.filePath?.replaceAll("\\", "/");
+  const marker = "src/content/writeups/";
+  const markerIndex = normalizedPath?.toLowerCase().lastIndexOf(marker);
+
+  if (normalizedPath && markerIndex !== undefined && markerIndex >= 0) {
+    return normalizedPath.slice(markerIndex + marker.length);
+  }
+
+  return entry.id;
+};
+
+const titleCase = (value: string) =>
   value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .split(" ")
+    .filter(Boolean)
+    .map((word) => {
+      const lowerWord = word.toLowerCase();
 
-const titleFromId = (id: string) => {
-  const filename = id.split("/").at(-1) ?? id;
-  return filename
+      if (acronyms.has(lowerWord)) {
+        return lowerWord.toUpperCase();
+      }
+
+      if (/\d/.test(word) && /[a-z]/i.test(word)) {
+        return word;
+      }
+
+      return lowerWord.charAt(0).toUpperCase() + lowerWord.slice(1);
+    })
+    .join(" ");
+
+const prettifySegment = (value: string) => {
+  const cleanValue = value
     .replace(/\.(md|mdx)$/i, "")
-    .replace(/^\d+[\s.-]+/, "")
-    .replace(/[-_]+/g, " ");
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const numberedMatch = cleanValue.match(/^(\d+)\.\s*(.+)$/);
+
+  if (numberedMatch) {
+    return `${numberedMatch[1]}. ${titleCase(numberedMatch[2])}`;
+  }
+
+  return titleCase(cleanValue);
 };
 
-const platformFromId = (id: string) => {
-  const platform = id.split("/")[0] ?? "writeups";
-  return platformLabels[platform as keyof typeof platformLabels] ?? platform;
+const numberLabel = (label: string, index: number) => {
+  if (/^\d+\.\s*/.test(label)) {
+    return label;
+  }
+
+  return `${index + 1}. ${label}`;
 };
 
-function slugFromWriteup(writeup: Awaited<ReturnType<typeof getCollection>>[number]) {
-  return (
-    writeup.data.slug ??
-    writeup.id
-      .replace(/\.(md|mdx)$/i, "")
-      .split("/")
-      .map(slugify)
-      .join("/")
-  );
-}
+const titleFromPath = (path: string) => {
+  const filename = path.split("/").at(-1) ?? path;
+  return prettifySegment(filename);
+};
 
-const writeups = (await getCollection("writeups"))
-  .filter((writeup) => !writeup.data.draft)
-  .map((writeup) => {
-    const title = writeup.data.title ?? titleFromId(writeup.id);
-    const platform = writeup.data.platform ?? platformFromId(writeup.id);
-    const tags = [
-      platform,
-      ...writeup.data.categories,
-      ...writeup.data.tags,
-      writeup.data.difficulty,
-    ].filter(Boolean);
+const certificationFromPath = (path: string) => {
+  const certification = path.split("/")[0] ?? "Cheatsheets";
+  return certificationLabels[certification as keyof typeof certificationLabels] ?? certification;
+};
 
-    return {
-      ...writeup,
-      title,
-      platform,
-      tags,
-      href: `/writeups/${slugFromWriteup(writeup)}`,
-      summary:
-        writeup.data.summary ??
-        "Writeup tecnico importado desde Obsidian. Abre la ficha para ver el desarrollo completo.",
-      searchableText: [title, platform, ...tags, writeup.body].join(" "),
+const sectionFromPath = (path: string) => {
+  const section = path.split("/").slice(1, -1).map(prettifySegment).join(" / ");
+  return section || "General";
+};
+
+const collator = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+const sortByName = <T extends { name: string }>(items: T[]) =>
+  items.sort((a, b) => {
+    const difficulties = ["easy", "medium", "hard", "insane"];
+    const rank = (name: string) => {
+      const index = difficulties.indexOf(name.toLowerCase());
+      return index < 0 ? difficulties.length : index;
     };
-  })
-  .sort((a, b) => a.title.localeCompare(b.title));
+    return rank(a.name) - rank(b.name) || collator.compare(a.name, b.name);
+  });
 
-const writeupsByPlatform = writeups.reduce<Record<string, typeof writeups>>(
-  (groups, writeup) => {
-    groups[writeup.platform] ??= [];
-    groups[writeup.platform].push(writeup);
-    return groups;
-  },
-  {},
+const escapeHtml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+type Cheatsheet = Awaited<ReturnType<typeof getCollection>>[number] & {
+  Content: AstroComponentFactory;
+  title: string;
+  certification: string;
+  section: string;
+  sourcePath: string;
+  searchableText: string;
+};
+
+type CheatsheetFolder = {
+  name: string;
+  children: Record<string, CheatsheetFolder>;
+  cheatsheets: Cheatsheet[];
+};
+
+const createFolder = (name: string): CheatsheetFolder => ({
+  name,
+  children: {},
+  cheatsheets: [],
+});
+
+const renderFolderTree = (
+  folders: Record<string, CheatsheetFolder>,
+  firstCheatsheetId?: string,
+  depth = 1,
+) =>
+  sortByName(Object.values(folders))
+    .map((folder, folderIndex) => {
+      const folderLabel = prettifySegment(folder.name);
+      const directCheatsheets = folder.cheatsheets
+        .sort((a, b) => collator.compare(a.title, b.title))
+        .map(
+          (cheatsheet, cheatsheetIndex) => `
+            <button
+              class="cheatsheet-link${cheatsheet.id === firstCheatsheetId ? " is-active" : ""}"
+              type="button"
+              data-cheatsheet-target="${escapeHtml(cheatsheet.id)}"
+              data-search="${escapeHtml(cheatsheet.searchableText)}"
+              style="--depth: ${depth + 1}"
+            >
+              ${escapeHtml(cheatsheet.title)}
+            </button>
+          `,
+        )
+        .join("");
+
+      return `
+        <details
+          class="cheatsheet-folder"
+          style="--depth: ${depth}"
+        >
+          <summary>${escapeHtml(folderLabel)}</summary>
+          ${directCheatsheets}
+          ${renderFolderTree(folder.children, firstCheatsheetId, depth + 1)}
+        </details>
+      `;
+    })
+    .join("");
+
+const cheatsheets = await Promise.all(
+  (await getCollection("writeups"))
+    .filter((cheatsheet) => !cheatsheet.data.draft)
+    .map(async (cheatsheet) => {
+      const { Content } = await render(cheatsheet);
+      const sourcePath = pathFromEntry(cheatsheet);
+      const title = cheatsheet.data.title
+        ? prettifySegment(cheatsheet.data.title)
+        : titleFromPath(sourcePath);
+      const certification = cheatsheet.data.platform ?? certificationFromPath(sourcePath);
+      const section = sectionFromPath(sourcePath) === "General"
+        ? cheatsheet.data.difficulty ?? "General"
+        : sectionFromPath(sourcePath);
+
+      return {
+        ...cheatsheet,
+        Content,
+        title,
+        certification,
+        section,
+        sourcePath,
+        searchableText: [title, certification, section, cheatsheet.data.difficulty, cheatsheet.data.summary, ...cheatsheet.data.categories, ...cheatsheet.data.tags, cheatsheet.body].join(" "),
+      };
+    }),
 );
+
+
+cheatsheets.sort((a, b) => collator.compare(a.id, b.id));
+
+const firstCheatsheetId = cheatsheets[0]?.id;
+const imagePaths = Object.fromEntries(cheatsheets.flatMap((entry) =>
+  Array.from((entry.body ?? "").matchAll(/!\[\[([^\]]+)\]\]/g), (match) => {
+    const filename = match[1].split("|")[0].trim();
+    const directory = existsSync(`public/writeups/screenshots/${filename}`) ? "screenshots" : "attachments";
+    return [filename, `/writeups/${directory}/${encodeURIComponent(filename)}`];
+  }),
+));
+
+const cheatsheetsByCertification: Record<string, CheatsheetFolder> = {};
+
+cheatsheets.forEach((cheatsheet) => {
+  const pathParts = cheatsheet.sourcePath.split("/");
+  const folders = pathParts.slice(1, -1);
+  if (folders.length === 0) folders.push(cheatsheet.data.difficulty ?? "General");
+
+  cheatsheetsByCertification[cheatsheet.certification] ??= createFolder(
+    cheatsheet.certification,
+  );
+
+  let currentFolder = cheatsheetsByCertification[cheatsheet.certification];
+
+  folders.forEach((folderName) => {
+    currentFolder.children[folderName] ??= createFolder(folderName);
+    currentFolder = currentFolder.children[folderName];
+  });
+
+  currentFolder.cheatsheets.push(cheatsheet);
+});
 ---
 
 <!doctype html>
@@ -111,7 +278,7 @@ const writeupsByPlatform = writeups.reduce<Record<string, typeof writeups>>(
         </div>
       </nav>
 
-      <section class="writeups-page">
+      <section class="cheatsheets-page">
         <header class="section-heading">
           <p class="tag" data-i18n="writeups.tag">Writeups</p>
 
@@ -123,57 +290,81 @@ const writeupsByPlatform = writeups.reduce<Record<string, typeof writeups>>(
 
         <div class="writeups-search">
           <input
-            id="writeupSearch"
+            id="cheatsheetSearch"
             type="text"
             data-i18n-placeholder="writeups.search"
-            placeholder="Search by title, tag, platform, tool..."
+            placeholder="Search by title or content..."
           />
         </div>
 
         <div class="writeups-layout">
-          <aside class="writeups-sidebar">
+          <aside class="writeups-sidebar cheatsheets-sidebar">
             <h2 data-i18n="writeups.sidebar">WRITEUPS</h2>
 
             {
-              Object.entries(writeupsByPlatform).map(([platform, platformWriteups], index) => (
-                <details
-                  open={index === 0}
-                  data-search={platformWriteups
-                    .map((writeup) => writeup.searchableText)
-                    .join(" ")}
-                >
-                  <summary>{platform}</summary>
-                  {platformWriteups.map((writeup) => (
-                    <a href={writeup.href} data-search={writeup.searchableText}>
-                      {writeup.title}
-                    </a>
-                  ))}
-                </details>
-              ))
+              Object.entries(cheatsheetsByCertification).map(
+                ([certification, certificationFolder]) => (
+                  <details
+                    class="cheatsheet-certification"
+                  >
+                    <summary>{certification}</summary>
+                    <Fragment
+                      set:html={renderFolderTree(
+                        certificationFolder.children,
+                        firstCheatsheetId,
+                      )}
+                    />
+                    {
+                      certificationFolder.cheatsheets.map((cheatsheet, itemIndex) => (
+                        <button
+                          class:list={[
+                            "cheatsheet-link",
+                            cheatsheet.id === firstCheatsheetId && "is-active",
+                          ]}
+                          type="button"
+                          data-cheatsheet-target={cheatsheet.id}
+                          data-search={cheatsheet.searchableText}
+                          style="--depth: 1"
+                        >
+                          {cheatsheet.title}
+                        </button>
+                      ))
+                    }
+                  </details>
+                ),
+              )
             }
           </aside>
 
-          <section class="writeups-content">
+          <section class="cheatsheets-content">
+            <p id="writeup-no-results" role="status" hidden>No hay writeups que coincidan con la búsqueda.</p>
             {
-              writeups.map((writeup) => (
-                <article class="writeup-card" data-search={writeup.searchableText}>
-                  <h2>
-                    <a class="writeup-title-link" href={writeup.href}>
-                      {writeup.title}
-                    </a>
-                  </h2>
-
-                  <p data-i18n={writeup.data.summary ? undefined : "writeups.summary"}>
-                    {writeup.summary}
+              cheatsheets.length === 0 ? (
+                <article class="writeup-card">
+                  <h2 >Aún no hay writeups</h2>
+                  <p >
+                    Añade archivos Markdown en carpetas como
+                    src/content/writeups/htb/easy o
+                    src/content/writeups/htb/medium y aparecerán
+                    aquí.
                   </p>
-
-                  <div class="writeup-tags">
-                    {writeup.tags.map((tag) => (
-                      <span>{tag}</span>
-                    ))}
-                  </div>
                 </article>
-              ))
+              ) : (
+                cheatsheets.map((cheatsheet, index) => (
+                  <article
+                    class:list={["cheatsheet-panel", index === 0 && "is-active"]}
+                    data-cheatsheet-panel={cheatsheet.id}
+                    data-search={cheatsheet.searchableText}
+                  >
+                    <p class="tag">{cheatsheet.certification}</p>
+                    <p class="cheatsheet-section-label">{cheatsheet.section}</p>
+                    <h2>{cheatsheet.title}</h2>
+                    <div class="markdown-content">
+                      <cheatsheet.Content />
+                    </div>
+                  </article>
+                ))
+              )
             }
           </section>
         </div>
@@ -182,122 +373,231 @@ const writeupsByPlatform = writeups.reduce<Record<string, typeof writeups>>(
       </section>
     </main>
 
+    <script is:inline define:vars={{ imagePaths }}>window.writeupImagePaths = imagePaths;</script>
     <script>
       const searchInput = document.getElementById(
-        "writeupSearch"
-        ) as HTMLInputElement;
+        "cheatsheetSearch",
+      ) as HTMLInputElement;
+      const links = Array.from(
+        document.querySelectorAll<HTMLButtonElement>(".cheatsheet-link"),
+      );
+      const folders = Array.from(
+        document.querySelectorAll<HTMLDetailsElement>(
+          ".cheatsheet-certification, .cheatsheet-folder",
+        ),
+      );
+      const panels = Array.from(
+        document.querySelectorAll<HTMLElement>(".cheatsheet-panel"),
+      );
+      const emptyResults = document.getElementById("writeup-no-results");
+      const content = document.querySelector(".cheatsheets-content");
+      const highlightRoots = [
+        document.querySelector<HTMLElement>(".cheatsheets-content"),
+      ].filter(Boolean) as HTMLElement[];
+      const escapeRegExp = (value: string) =>
+        value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-        const cards = document.querySelectorAll<HTMLElement>(".writeup-card");
-        const sidebarGroups =
-          document.querySelectorAll<HTMLDetailsElement>(".writeups-sidebar details");
-        const sidebarLinks =
-          document.querySelectorAll<HTMLAnchorElement>(".writeups-sidebar a");
-        const highlightRoots = [
-          document.querySelector<HTMLElement>(".writeups-content"),
-        ].filter(Boolean) as HTMLElement[];
-        const escapeRegExp = (value: string) =>
-          value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const clearSearchHighlights = () => {
+        document.querySelectorAll<HTMLElement>("mark.search-highlight").forEach((mark) => {
+          mark.replaceWith(document.createTextNode(mark.textContent ?? ""));
+        });
 
-        const clearSearchHighlights = () => {
-          document.querySelectorAll<HTMLElement>(".search-highlight").forEach((mark) => {
-            mark.replaceWith(document.createTextNode(mark.textContent ?? ""));
-          });
+        highlightRoots.forEach((root) => root.normalize());
+      };
 
-          highlightRoots.forEach((root) => root.normalize());
-        };
+      const highlightMatches = (root: HTMLElement, term: string) => {
+        const searchPattern = new RegExp(escapeRegExp(term), "gi");
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        const textNodes: Text[] = [];
+        let firstHighlight: HTMLElement | null = null;
 
-        const highlightMatches = (root: HTMLElement, term: string) => {
-          const searchPattern = new RegExp(escapeRegExp(term), "gi");
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          const textNodes: Text[] = [];
-          let firstHighlight: HTMLElement | null = null;
+        while (walker.nextNode()) {
+          textNodes.push(walker.currentNode as Text);
+        }
 
-          while (walker.nextNode()) {
-            textNodes.push(walker.currentNode as Text);
-          }
+        textNodes.forEach((node) => {
+          const value = node.textContent ?? "";
+          const matches = Array.from(value.matchAll(searchPattern));
 
-          textNodes.forEach((node) => {
-            const value = node.textContent ?? "";
-            const matches = Array.from(value.matchAll(searchPattern));
-
-            if (matches.length === 0) {
-              return;
-            }
-
-            const fragment = document.createDocumentFragment();
-            let lastIndex = 0;
-
-            matches.forEach((match) => {
-              if (match.index === undefined) {
-                return;
-              }
-
-              const mark = document.createElement("mark");
-              mark.className = "search-highlight";
-              mark.textContent = match[0];
-
-              fragment.append(value.slice(lastIndex, match.index));
-              fragment.append(mark);
-              lastIndex = match.index + match[0].length;
-              firstHighlight ??= mark;
-            });
-
-            fragment.append(value.slice(lastIndex));
-            node.replaceWith(fragment);
-          });
-
-          return firstHighlight;
-        };
-
-        const updateSearchHighlights = (term: string) => {
-          clearSearchHighlights();
-
-          if (!term) {
+          if (matches.length === 0) {
             return;
           }
 
-          let firstHighlight: HTMLElement | null = null;
+          const fragment = document.createDocumentFragment();
+          let lastIndex = 0;
 
-          highlightRoots.forEach((root) => {
-            firstHighlight ??= highlightMatches(root, term);
+          matches.forEach((match) => {
+            if (match.index === undefined) {
+              return;
+            }
+
+            const mark = document.createElement("mark");
+            mark.className = "search-highlight";
+            mark.textContent = match[0];
+
+            fragment.append(value.slice(lastIndex, match.index));
+            fragment.append(mark);
+            lastIndex = match.index + match[0].length;
+            firstHighlight ??= mark;
           });
 
-          firstHighlight?.scrollIntoView({
+          fragment.append(value.slice(lastIndex));
+          node.replaceWith(fragment);
+        });
+
+        return firstHighlight;
+      };
+
+      const updateSearchHighlights = (shouldScroll = false) => {
+        const value = searchInput?.value.trim() || "";
+        clearSearchHighlights();
+
+        if (!value) {
+          return;
+        }
+
+        let firstHighlight: HTMLElement | null = null;
+
+        highlightRoots.forEach((root) => {
+          firstHighlight ??= highlightMatches(root, value);
+        });
+
+        const activePanel = document.querySelector<HTMLElement>(
+          ".cheatsheet-panel.is-active",
+        );
+        const firstPanelHighlight =
+          activePanel?.querySelector<HTMLElement>(".search-highlight");
+
+        if (shouldScroll && firstPanelHighlight) {
+          firstPanelHighlight.scrollIntoView({
             behavior: "smooth",
             block: "center",
           });
-        };
-
-        searchInput.addEventListener("input", () => {
-        const value = searchInput.value.toLowerCase().trim();
-
-        cards.forEach((card) => {
-        const searchableText = card.dataset.search?.toLowerCase() || "";
-        const title =
-            card.querySelector("h2")?.textContent?.toLowerCase() || "";
-
-        const text = `${searchableText} ${title}`;
-
-        card.style.display = text.includes(value) ? "block" : "none";
-        });
-
-        sidebarLinks.forEach((link) => {
-        const searchableText = link.dataset.search?.toLowerCase() || "";
-        link.style.display = searchableText.includes(value) ? "block" : "none";
-        });
-
-        sidebarGroups.forEach((group) => {
-        const searchableText = group.dataset.search?.toLowerCase() || "";
-        const isVisible = !value || searchableText.includes(value);
-        group.style.display = isVisible ? "block" : "none";
-
-        if (value && isVisible) {
-            group.open = true;
+        } else if (shouldScroll && firstHighlight) {
+          firstHighlight.scrollIntoView({ behavior: "smooth", block: "center" });
         }
+      };
+
+      panels.forEach((panel) => {
+        const walker = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+        const textNodes: Text[] = [];
+
+        while (walker.nextNode()) {
+          textNodes.push(walker.currentNode as Text);
+        }
+
+        textNodes.forEach((node) => {
+          const value = node.textContent ?? "";
+
+          if (!value.includes("![[")) {
+            return;
+          }
+
+          const fragment = document.createDocumentFragment();
+          const embedPattern = /!\[\[([^\]]+)\]\]/g;
+          let lastIndex = 0;
+          let match;
+
+          while ((match = embedPattern.exec(value)) !== null) {
+            fragment.append(value.slice(lastIndex, match.index));
+
+            const [filename, alt = filename] = match[1].split("|");
+            const image = document.createElement("img");
+            image.src = (window as Window & { writeupImagePaths?: Record<string, string> }).writeupImagePaths?.[filename.trim()]
+              ?? `/writeups/screenshots/${encodeURIComponent(filename.trim())}`;
+            image.alt = alt.trim();
+            image.loading = "lazy";
+
+            fragment.append(image);
+            lastIndex = match.index + match[0].length;
+          }
+
+          fragment.append(value.slice(lastIndex));
+          node.replaceWith(fragment);
+        });
+      });
+
+      const showCheatsheet = (id: string, shouldScroll = false) => {
+        links.forEach((link) => {
+          link.classList.toggle("is-active", link.dataset.cheatsheetTarget === id);
         });
 
-        updateSearchHighlights(searchInput.value.trim());
+        panels.forEach((panel) => {
+          panel.classList.toggle("is-active", panel.dataset.cheatsheetPanel === id);
         });
+
+        updateSearchHighlights(shouldScroll);
+
+        if (shouldScroll && content && !searchInput?.value.trim()) {
+          content.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      };
+
+      const initialLink = links.find((link) => link.classList.contains("is-active"));
+      let ancestor = initialLink?.parentElement;
+      while (ancestor) {
+        if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+        ancestor = ancestor.parentElement;
+      }
+
+      links.forEach((link) => {
+        link.addEventListener("click", () => {
+          const target = link.dataset.cheatsheetTarget;
+
+          if (target) {
+            showCheatsheet(target, true);
+          }
+        });
+      });
+
+      searchInput?.addEventListener("input", () => {
+        const value = searchInput.value.toLowerCase().trim();
+        let firstVisibleId = "";
+
+        links.forEach((link) => {
+          const text = link.dataset.search?.toLowerCase() || "";
+          const isVisible = text.includes(value);
+          link.style.display = isVisible ? "block" : "none";
+          link.classList.toggle("search-highlight", Boolean(value) && isVisible);
+
+          if (isVisible && !firstVisibleId) {
+            firstVisibleId = link.dataset.cheatsheetTarget || "";
+          }
+        });
+
+        folders
+          .slice()
+          .reverse()
+          .forEach((folder) => {
+          const summaryText = folder
+            .querySelector(":scope > summary")
+            ?.textContent?.toLowerCase() || "";
+          const hasVisibleLink = Array.from(
+            folder.querySelectorAll<HTMLElement>(".cheatsheet-link, details"),
+          ).some((child) => child.style.display !== "none");
+          const isVisible = !value || summaryText.includes(value) || hasVisibleLink;
+          folder.style.display = isVisible ? "block" : "none";
+
+          if (value && isVisible) {
+            folder.open = true;
+          }
+        });
+
+        panels.forEach((panel) => {
+          const text = panel.dataset.search?.toLowerCase() || "";
+          panel.dataset.filtered = text.includes(value) ? "true" : "false";
+        });
+
+        if (emptyResults) emptyResults.hidden = Boolean(firstVisibleId) || !value;
+
+        if (firstVisibleId) {
+          showCheatsheet(firstVisibleId, true);
+        } else {
+          links.forEach((link) => link.classList.remove("is-active"));
+          panels.forEach((panel) => panel.classList.remove("is-active"));
+          updateSearchHighlights();
+        }
+      });
     </script>
   </body>
 </html>
