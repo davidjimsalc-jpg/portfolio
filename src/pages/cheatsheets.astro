@@ -96,6 +96,9 @@ const titleFromPath = (path: string) => {
   return prettifySegment(filename);
 };
 
+const rootFolderFromPath = (path: string) =>
+  path.split("/").slice(0, -1)[0] ?? "";
+
 const certificationFromPath = (path: string) => {
   const certification = path.split("/")[0] ?? "Cheatsheets";
   return certificationLabels[certification as keyof typeof certificationLabels] ?? certification;
@@ -154,6 +157,7 @@ const renderFolderTree = (
               class="cheatsheet-link${cheatsheet.id === firstCheatsheetId ? " is-active" : ""}"
               type="button"
               data-cheatsheet-target="${escapeHtml(cheatsheet.id)}"
+              data-search-folder="${escapeHtml(rootFolderFromPath(cheatsheet.sourcePath).toLowerCase())}"
               data-search="${escapeHtml(cheatsheet.searchableText)}"
               style="--depth: ${depth + 1}"
             >
@@ -275,7 +279,7 @@ cheatsheets.forEach((cheatsheet) => {
             id="cheatsheetSearch"
             type="text"
             data-i18n-placeholder="cheatsheets.search"
-            placeholder="Search by title or content..."
+            placeholder="Search by title or content (e.g. cpts: ldap)"
           />
         </div>
 
@@ -305,6 +309,7 @@ cheatsheets.forEach((cheatsheet) => {
                           ]}
                           type="button"
                           data-cheatsheet-target={cheatsheet.id}
+                          data-search-folder={rootFolderFromPath(cheatsheet.sourcePath).toLowerCase()}
                           data-search={cheatsheet.searchableText}
                           style="--depth: 1"
                         >
@@ -335,7 +340,6 @@ cheatsheets.forEach((cheatsheet) => {
                   <article
                     class:list={["cheatsheet-panel", index === 0 && "is-active"]}
                     data-cheatsheet-panel={cheatsheet.id}
-                    data-search={cheatsheet.searchableText}
                   >
                     <p class="tag">{cheatsheet.certification}</p>
                     <p class="cheatsheet-section-label">{cheatsheet.section}</p>
@@ -361,6 +365,23 @@ cheatsheets.forEach((cheatsheet) => {
       const links = Array.from(
         document.querySelectorAll<HTMLButtonElement>(".cheatsheet-link"),
       );
+      const searchFolders = new Set(links.map((link) => link.dataset.searchFolder));
+      const parseSearch = (value: string) => {
+        const query = value.trim();
+        const separator = query.indexOf(":");
+
+        if (separator > 0) {
+          const prefix = query.slice(0, separator).trim().toLowerCase();
+          const folder = prefix === "ejpt" && !searchFolders.has(prefix) ? "ejptv2" : prefix;
+
+          if (searchFolders.has(folder)) {
+            return { folder, term: query.slice(separator + 1).trim() };
+          }
+        }
+
+        return { folder: "", term: query };
+      };
+
       const folders = Array.from(
         document.querySelectorAll<HTMLDetailsElement>(
           ".cheatsheet-certification, .cheatsheet-folder",
@@ -428,17 +449,17 @@ cheatsheets.forEach((cheatsheet) => {
       };
 
       const updateSearchHighlights = (shouldScroll = false) => {
-        const value = searchInput?.value.trim() || "";
+        const { term } = parseSearch(searchInput?.value ?? "");
         clearSearchHighlights();
 
-        if (!value) {
+        if (!term) {
           return;
         }
 
         let firstHighlight: HTMLElement | null = null;
 
         highlightRoots.forEach((root) => {
-          firstHighlight ??= highlightMatches(root, value);
+          firstHighlight ??= highlightMatches(root, term);
         });
 
         const activePanel = document.querySelector<HTMLElement>(
@@ -522,12 +543,14 @@ cheatsheets.forEach((cheatsheet) => {
       });
 
       searchInput?.addEventListener("input", () => {
-        const value = searchInput.value.toLowerCase().trim();
+        const { folder: scope, term } = parseSearch(searchInput.value);
+        const value = term.toLowerCase();
+        const isSearching = Boolean(scope || value);
         let firstVisibleId = "";
 
         links.forEach((link) => {
           const text = link.dataset.search?.toLowerCase() || "";
-          const isVisible = text.includes(value);
+          const isVisible = (!scope || link.dataset.searchFolder === scope) && text.includes(value);
           link.style.display = isVisible ? "block" : "none";
 
           if (isVisible && !firstVisibleId) {
@@ -545,24 +568,15 @@ cheatsheets.forEach((cheatsheet) => {
           const hasVisibleLink = Array.from(
             folder.querySelectorAll<HTMLElement>(".cheatsheet-link, details"),
           ).some((child) => child.style.display !== "none");
-          const isVisible = !value || summaryText.includes(value) || hasVisibleLink;
+          const isVisible = !isSearching || hasVisibleLink || (!scope && summaryText.includes(value));
           folder.style.display = isVisible ? "block" : "none";
 
-          if (value && isVisible) {
+          if (isSearching && isVisible) {
             folder.open = true;
           }
         });
 
-        panels.forEach((panel) => {
-          const text = panel.dataset.search?.toLowerCase() || "";
-          panel.dataset.filtered = text.includes(value) ? "true" : "false";
-        });
-
-        if (firstVisibleId) {
-          showCheatsheet(firstVisibleId, true);
-        } else {
-          updateSearchHighlights();
-        }
+        showCheatsheet(firstVisibleId, Boolean(firstVisibleId));
       });
     </script>
   </body>
