@@ -15,10 +15,14 @@ const projects = [
 
 const tools = [
   {
-    title: "Tool 1",
+    title: "Setup Custom Kali",
     descriptionKey: "projects.tool1Description",
-    description: "Proximamente se anadiran nuevas herramientas de ciberseguridad.",
-    href: "https://github.com/davidjimsalc-jpg",
+    description: "Instala fácilmente mi entorno de Kali Linux totalmente personalizado, con bspwm, Polybar, Zsh, Neovim y mis propios scripts y atajos de teclado.",
+    href: "https://github.com/davidjimsalc-jpg/kali-setup.git",
+    screenshots: [
+      "/images/projects/setup-kali/Captura%20de%20pantalla%202026-11-29%20112044.png",
+      "/images/projects/setup-kali/Captura%20de%20pantalla%202026-11-29%20112054.png",
+    ],
   },
 ];
 
@@ -118,9 +122,10 @@ const sections = [
                     <article
                       id={item.title.toLowerCase().replaceAll(" ", "-")}
                       class="writeup-card project-tool-card"
+                      class:list={[{ "project-tool-card-with-screenshots": "screenshots" in item }]}
                       data-search={`${section.title} ${item.title} ${item.description}`}
                     >
-                      <div>
+                      <div class="project-tool-details">
                         <p class="project-tool-type" data-i18n={section.titleKey}>
                           {section.title}
                         </p>
@@ -140,6 +145,18 @@ const sections = [
                       >
                         View
                       </a>
+
+                      {"screenshots" in item && (
+                        <div class="project-tool-screenshots">
+                          {item.screenshots.map((src, index) => (
+                            <img
+                              src={src}
+                              alt={`Setup Custom Kali — ${index + 1}`}
+                              loading="lazy"
+                            />
+                          ))}
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>
@@ -249,7 +266,7 @@ const sections = [
 
         cards.forEach((card) => {
           const text = card.dataset.search?.toLowerCase() || "";
-          card.style.display = text.includes(value) ? "flex" : "none";
+          card.style.display = text.includes(value) ? "" : "none";
         });
 
         sidebarLinks.forEach((link) => {
@@ -279,3 +296,42 @@ const sections = [
     </script>
   </body>
 </html>
+
+<style>
+  .project-tool-details {
+    min-width: 0;
+  }
+
+  .project-tool-card-with-screenshots {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 24px;
+  }
+
+  .project-tool-card-with-screenshots .project-tool-details {
+    display: contents;
+  }
+
+  .project-tool-card-with-screenshots .project-tool-details > :is(.project-tool-type, h3) {
+    grid-column: 1 / -1;
+  }
+
+  .project-tool-card-with-screenshots .project-tool-action {
+    width: auto;
+  }
+
+  .project-tool-screenshots {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  .project-tool-screenshots img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+  }
+</style>
